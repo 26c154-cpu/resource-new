@@ -70,6 +70,12 @@ import {
   saveRemoteJsonNow,
   scheduleRemoteJsonSave,
 } from './kvStore.ts';
+import {
+  dbFindAccountByEmail,
+  initAndLoadAuthDb,
+  isAuthDbConnected,
+  syncAuthSnapshotToDb,
+} from './authDb.ts';
 
 const GEMINI_MODEL = 'gemini-4-hydrogen';
 export const SESSION_COOKIE_NAME = 'resource_session';
@@ -449,6 +455,32 @@ function loadStateFromDisk(): CampusState {
 }
 
 let campusState: CampusState = loadStateFromDisk();
+if (!isServerlessRuntime()) {
+  const hydratedAuth = initAndLoadAuthDb({
+    registeredAccounts: campusState.registeredAccounts,
+    sessions: campusState.sessions,
+    revokedTokens: campusState.revokedTokens,
+    passwordResets: campusState.passwordResets,
+    loginEvents: campusState.loginEvents,
+  });
+  campusState.registeredAccounts = hydratedAuth.registeredAccounts;
+  campusState.sessions = hydratedAuth.sessions;
+  campusState.revokedTokens = hydratedAuth.revokedTokens;
+  campusState.passwordResets = hydratedAuth.passwordResets;
+  campusState.loginEvents = hydratedAuth.loginEvents;
+}
+
+function syncCampusAuthDb(): boolean {
+  if (isServerlessRuntime()) return true;
+  return syncAuthSnapshotToDb({
+    registeredAccounts: campusState.registeredAccounts,
+    sessions: campusState.sessions,
+    revokedTokens: campusState.revokedTokens,
+    passwordResets: campusState.passwordResets,
+    loginEvents: campusState.loginEvents,
+  });
+}
+
 let lastCampusKvSyncAt = 0;
 
 function mergeRegisteredAccounts(lists: Array<RegisteredAccount[] | null | undefined>): RegisteredAccount[] {
@@ -533,8 +565,10 @@ export async function syncCampusStateFromKv(force = false): Promise<boolean> {
     }
     nextState.sessions = Array.from(sessionById.values());
     campusState = nextState;
+    syncCampusAuthDb();
   } else if (accountsRes.ok || hashRes.ok) {
     campusState.registeredAccounts = mergeRegisteredAccounts([remoteAccountsList, hashValues]);
+    syncCampusAuthDb();
   }
   return true;
 }
@@ -552,14 +586,16 @@ function writeStateToDisk() {
 }
 
 function persistState() {
+  syncCampusAuthDb();
   scheduleRemoteJsonSave(CAMPUS_KV_KEY, campusState);
   scheduleRemoteJsonSave(ACCOUNTS_KV_KEY, campusState.registeredAccounts);
   writeStateToDisk();
 }
 
 async function persistStateNow(accountToSync?: RegisteredAccount): Promise<boolean> {
+  const dbOk = syncCampusAuthDb();
   writeStateToDisk();
-  if (!hasRemoteKv()) return true;
+  if (!hasRemoteKv()) return dbOk;
 
   const [hashOk, accountsOk, stateOk] = await Promise.all([
     accountToSync
@@ -569,7 +605,7 @@ async function persistStateNow(accountToSync?: RegisteredAccount): Promise<boole
     saveRemoteJsonNow(CAMPUS_KV_KEY, campusState),
   ]);
   await flushRemoteKvWrites();
-  return Boolean(hashOk && accountsOk && stateOk);
+  return Boolean(dbOk && hashOk && accountsOk && stateOk);
 }
 
 function sanitizeAccount(acc: RegisteredAccount): RegisteredAccount {
@@ -1440,10 +1476,13 @@ export function createCampusApp(options: CreateCampusAppOptions = {}) {
     if (hasRemoteKv()) {
       await syncCampusStateFromKv();
     }
+    const dbReady = !isServerlessRuntime() && isAuthDbConnected();
+    const storageConnected = hasRemoteKv() || dbReady;
     const metrics = getPublicMetrics();
     res.json({
       ok: true,
-      storage: hasRemoteKv() ? 'connected' : 'not connected',
+      storage: storageConnected ? 'connected' : 'not connected',
+      database: dbReady ? 'sqlite' : hasRemoteKv() ? 'kv' : 'none',
       members: metrics.activeLoggedInUsers,
       registered: metrics.totalRegisteredUsers,
       creators: ALL_CREATORS.length,
@@ -1454,9 +1493,10 @@ export function createCampusApp(options: CreateCampusAppOptions = {}) {
     if (hasRemoteKv()) {
       await syncCampusStateFromKv();
     }
+    const storageConnected = hasRemoteKv() || (!isServerlessRuntime() && isAuthDbConnected());
     res.json({
       ok: true,
-      storage: hasRemoteKv() ? 'connected' : 'not connected',
+      storage: storageConnected ? 'connected' : 'not connected',
       metrics: getPublicMetrics(),
     });
   });
@@ -1619,7 +1659,8 @@ export function createCampusApp(options: CreateCampusAppOptions = {}) {
       }
 
       const cleanEmail = email.trim().toLowerCase();
-      if (campusState.registeredAccounts.some((acc) => acc.email.toLowerCase() === cleanEmail)) {
+      const existingInDb = !isServerlessRuntime() ? dbFindAccountByEmail(cleanEmail) : null;
+      if (existingInDb || campusState.registeredAccounts.some((acc) => acc.email.toLowerCase() === cleanEmail)) {
         return res.status(409).json({
           ok: false,
           alreadyExists: true,
@@ -1712,11 +1753,12 @@ export function createCampusApp(options: CreateCampusAppOptions = {}) {
 
       const savedOk = await persistStateNow(newAcc);
       await flushRemoteKvWrites();
-      if (hasRemoteKv() && !savedOk) {
+      if (!savedOk) {
         campusState.registeredAccounts = campusState.registeredAccounts.filter(
           (acc) => acc.email.toLowerCase() !== cleanEmail
         );
         campusState.sessions = campusState.sessions.filter((s) => s.sessionId !== sessionId);
+        syncCampusAuthDb();
         return res.status(503).json({
           ok: false,
           error: 'Could not save account permanently to database. Please try again in a moment.',
@@ -1761,7 +1803,14 @@ export function createCampusApp(options: CreateCampusAppOptions = {}) {
       }
 
       const cleanEmail = email.trim().toLowerCase();
-      const account = campusState.registeredAccounts.find((acc) => acc.email.toLowerCase() === cleanEmail);
+      let account = campusState.registeredAccounts.find((acc) => acc.email.toLowerCase() === cleanEmail);
+      if (!account && !isServerlessRuntime()) {
+        const dbAccount = dbFindAccountByEmail(cleanEmail);
+        if (dbAccount) {
+          campusState.registeredAccounts = [dbAccount, ...campusState.registeredAccounts];
+          account = dbAccount;
+        }
+      }
       if (!account) {
         recordLoginEvent({
           email: cleanEmail,
