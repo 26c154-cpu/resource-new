@@ -133,6 +133,12 @@ function getAuthDb(): Database.Database | null {
       );
 
       CREATE INDEX IF NOT EXISTS idx_login_events_seq ON login_events(seq DESC);
+
+      CREATE TABLE IF NOT EXISTS campus_documents (
+        doc_key TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      );
     `);
 
     dbInstance = db;
@@ -614,3 +620,37 @@ export function syncAuthSnapshotToDb(snapshot: AuthDbSnapshot): boolean {
     return false;
   }
 }
+
+export function dbLoadCampusDocument<T>(docKey: string): T | null {
+  const db = getAuthDb();
+  if (!db) return null;
+  try {
+    const row = db
+      .prepare('SELECT payload_json FROM campus_documents WHERE doc_key = ?')
+      .get(docKey) as { payload_json?: string } | undefined;
+    if (!row?.payload_json) return null;
+    return JSON.parse(row.payload_json) as T;
+  } catch (err) {
+    console.warn(`[RE:SOURCE AuthDB] Failed to load campus document "${docKey}":`, err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+export function dbSaveCampusDocument(docKey: string, payload: unknown): boolean {
+  const db = getAuthDb();
+  if (!db) return false;
+  try {
+    db.prepare(`
+      INSERT INTO campus_documents (doc_key, payload_json, updated_at_ms)
+      VALUES (?, ?, ?)
+      ON CONFLICT(doc_key) DO UPDATE SET
+        payload_json = excluded.payload_json,
+        updated_at_ms = excluded.updated_at_ms
+    `).run(docKey, JSON.stringify(payload), Date.now());
+    return true;
+  } catch (err) {
+    console.warn(`[RE:SOURCE AuthDB] Failed to save campus document "${docKey}":`, err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+

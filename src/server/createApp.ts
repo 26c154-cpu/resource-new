@@ -72,6 +72,8 @@ import {
 } from './kvStore.ts';
 import {
   dbFindAccountByEmail,
+  dbLoadCampusDocument,
+  dbSaveCampusDocument,
   initAndLoadAuthDb,
   isAuthDbConnected,
   syncAuthSnapshotToDb,
@@ -454,8 +456,17 @@ function loadStateFromDisk(): CampusState {
   return base;
 }
 
+const CAMPUS_DOC_KEY = 'campus_data_v1';
+
 let campusState: CampusState = loadStateFromDisk();
 if (!isServerlessRuntime()) {
+  const savedCampusDoc = dbLoadCampusDocument<Partial<CampusState>>(CAMPUS_DOC_KEY);
+  if (savedCampusDoc && typeof savedCampusDoc === 'object') {
+    campusState = sanitizeParsedState({
+      ...campusState,
+      ...savedCampusDoc,
+    }).state;
+  }
   const hydratedAuth = initAndLoadAuthDb({
     registeredAccounts: campusState.registeredAccounts,
     sessions: campusState.sessions,
@@ -472,13 +483,31 @@ if (!isServerlessRuntime()) {
 
 function syncCampusAuthDb(): boolean {
   if (isServerlessRuntime()) return true;
-  return syncAuthSnapshotToDb({
+  const authOk = syncAuthSnapshotToDb({
     registeredAccounts: campusState.registeredAccounts,
     sessions: campusState.sessions,
     revokedTokens: campusState.revokedTokens,
     passwordResets: campusState.passwordResets,
     loginEvents: campusState.loginEvents,
   });
+  const docOk = dbSaveCampusDocument(CAMPUS_DOC_KEY, {
+    activityLogs: campusState.activityLogs,
+    visitLogs: campusState.visitLogs,
+    resources: campusState.resources,
+    requests: campusState.requests,
+    posts: campusState.posts,
+    categories: campusState.categories,
+    transactions: campusState.transactions,
+    negotiations: campusState.negotiations,
+    paymentOrders: campusState.paymentOrders,
+    mediationCases: campusState.mediationCases,
+    searchLogs: campusState.searchLogs,
+    messages: campusState.messages,
+    notifications: campusState.notifications,
+    reports: campusState.reports,
+    announcement: campusState.announcement,
+  });
+  return authOk && docOk;
 }
 
 let lastCampusKvSyncAt = 0;
