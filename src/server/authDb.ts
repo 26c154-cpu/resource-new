@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { isMainCreatorEmail } from '../data/mockData.ts';
 import type { LoginEvent, RegisteredAccount } from '../types/index.ts';
@@ -46,19 +47,42 @@ const MAX_LOGIN_EVENTS = 5000;
 let dbInstance: Database.Database | null = null;
 let dbInitFailed = false;
 
+function openSqliteCandidate(): Database.Database | null {
+  const candidates = [
+    path.join(resolveDataDir(), 'resource-auth.db'),
+    path.join(os.tmpdir(), 'resource-psgitech-data', 'resource-auth.db'),
+    ':memory:',
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (candidate !== ':memory:') {
+        fs.mkdirSync(path.dirname(candidate), { recursive: true });
+      }
+      const db = new Database(candidate);
+      if (candidate !== ':memory:') {
+        db.pragma('journal_mode = WAL');
+      }
+      db.pragma('synchronous = NORMAL');
+      db.pragma('foreign_keys = ON');
+      db.pragma('busy_timeout = 5000');
+      return db;
+    } catch {
+      // Try next fallback candidate
+    }
+  }
+  return null;
+}
+
 function getAuthDb(): Database.Database | null {
   if (dbInstance) return dbInstance;
   if (dbInitFailed) return null;
 
   try {
-    const dataDir = resolveDataDir();
-    fs.mkdirSync(dataDir, { recursive: true });
-    const dbPath = path.join(dataDir, 'resource-auth.db');
-    const db = new Database(dbPath);
-    db.pragma('journal_mode = WAL');
-    db.pragma('synchronous = NORMAL');
-    db.pragma('foreign_keys = ON');
-    db.pragma('busy_timeout = 5000');
+    const db = openSqliteCandidate();
+    if (!db) {
+      dbInitFailed = true;
+      return null;
+    }
 
     db.exec(`
       CREATE TABLE IF NOT EXISTS registered_accounts (

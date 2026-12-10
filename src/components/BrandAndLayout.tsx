@@ -40,21 +40,21 @@ import {
 import type { AcademicYear, DepartmentCode } from '../types';
 
 export function BrandLogo({ size = 'md', compact = false }: { size?: 'md' | 'lg'; compact?: boolean }) {
-  const box = size === 'lg' ? 'w-11 h-11' : compact ? 'w-8 h-8 sm:w-9 sm:h-9' : 'w-9 h-9';
+  const box = size === 'lg' ? 'w-11 h-11' : compact ? 'w-7 h-7 sm:w-9 sm:h-9' : 'w-9 h-9';
   return (
-    <div className="flex items-center gap-2 sm:gap-3 group select-none shrink-0">
-      <div className={`relative ${box} rounded-xl gradient-btn flex items-center justify-center shadow-lg`}>
+    <div className="flex items-center gap-1.5 sm:gap-3 group select-none shrink-0 min-w-0">
+      <div className={`relative ${box} rounded-xl gradient-btn flex items-center justify-center shadow-lg shrink-0`}>
         <motion.div
           animate={{ rotate: 360 }}
           transition={{ repeat: Infinity, duration: 18, ease: 'linear' }}
           className="absolute inset-0 rounded-xl border border-white/25"
         />
-        <RefreshCw className="w-4 h-4 sm:w-5 sm:h-5 text-white group-hover:rotate-180 transition-transform duration-500" />
+        <RefreshCw className="w-3.5 h-3.5 sm:w-5 sm:h-5 text-white group-hover:rotate-180 transition-transform duration-500" />
       </div>
-      <div>
+      <div className="min-w-0">
         <div
           className={`flex items-center font-display font-extrabold tracking-tight leading-none whitespace-nowrap ${
-            compact ? 'text-base sm:text-xl' : 'text-xl'
+            compact ? 'text-sm sm:text-xl' : 'text-xl'
           }`}
         >
           <span className="text-white">RE:</span>
@@ -180,8 +180,8 @@ export function Navbar() {
             : 'bg-[#070615]/45 backdrop-blur-md'
         }`}
       >
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-5 lg:px-8 h-16 flex items-center justify-between gap-2">
-          <Link to="/" aria-label="RE:SOURCE Home" className="shrink-0">
+        <div className="max-w-[1440px] w-full mx-auto px-2.5 sm:px-5 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-2 min-w-0">
+          <Link to="/" aria-label="RE:SOURCE Home" className="min-w-0 shrink">
             <BrandLogo compact />
           </Link>
 
@@ -253,7 +253,7 @@ export function Navbar() {
           </div>
 
           {/* Right Actions */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <form onSubmit={handleQuickSearch} className="hidden 2xl:flex items-center relative">
               <Search className="w-4 h-4 text-purple-300 absolute left-3" />
               <input
@@ -303,7 +303,7 @@ export function Navbar() {
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 8 }}
-                    className="absolute right-0 mt-2 w-80 glass-card-strong rounded-2xl p-4 shadow-2xl z-50"
+                    className="fixed sm:absolute right-2 sm:right-0 left-2 sm:left-auto top-24 sm:top-auto sm:mt-2 w-auto sm:w-80 glass-card-strong rounded-2xl p-4 shadow-2xl z-50"
                   >
                     <div className="flex justify-between items-center mb-2">
                       <span className="text-xs font-bold text-purple-200">PSG iTech Alerts &amp; Offers</span>
@@ -348,11 +348,12 @@ export function Navbar() {
                     </Link>
                     <Link
                       to="/admin"
-                      className="flex items-center gap-1 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-full text-[10px] sm:text-xs font-bold border bg-amber-500/20 border-amber-400/50 text-amber-200 hover:bg-amber-500/30 transition whitespace-nowrap shrink-0"
+                      className="flex items-center gap-1 px-1.5 sm:px-2.5 py-1 sm:py-1.5 rounded-full text-[10px] sm:text-xs font-bold border bg-amber-500/20 border-amber-400/50 text-amber-200 hover:bg-amber-500/30 transition whitespace-nowrap shrink-0"
                       title="Main Creator Controls & Admin Portal"
                     >
                       <Crown className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-300 shrink-0" />
-                      <span>Main Creator</span>
+                      <span className="sm:hidden">Admin</span>
+                      <span className="hidden sm:inline">Main Creator</span>
                     </Link>
                   </>
                 )}
@@ -364,14 +365,14 @@ export function Navbar() {
                       setNotifOpen(false);
                       setAccountOpen(!accountOpen);
                     }}
-                    className="flex items-center gap-1.5 sm:gap-2 pl-1 sm:pl-1.5 pr-2 sm:pr-2.5 py-1 rounded-full bg-purple-500/20 border border-purple-400/35 hover:bg-purple-500/30 transition whitespace-nowrap shrink-0"
+                    className="flex items-center gap-1 sm:gap-2 pl-1 sm:pl-1.5 pr-1.5 sm:pr-2.5 py-1 rounded-full bg-purple-500/20 border border-purple-400/35 hover:bg-purple-500/30 transition whitespace-nowrap shrink-0"
                     title="Account Settings — Click for Account Details"
                     aria-label="Account Settings"
                   >
                     <div className="w-6 h-6 rounded-full gradient-btn flex items-center justify-center text-xs font-bold text-white shrink-0">
                       {displayName[0]}
                     </div>
-                    <span className="text-[11px] sm:text-xs font-semibold text-white max-w-[60px] sm:max-w-[90px] truncate">
+                    <span className="hidden min-[380px]:inline text-[11px] sm:text-xs font-semibold text-white max-w-[54px] sm:max-w-[90px] truncate">
                       {displayName}
                     </span>
                     <span className="hidden md:inline text-[10px] text-teal-300 font-semibold">{user.department}</span>
@@ -384,7 +385,7 @@ export function Navbar() {
                         initial={{ opacity: 0, y: 10 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: 8 }}
-                        className="absolute right-0 mt-2 w-80 glass-card-strong rounded-2xl p-4 shadow-2xl z-50 border border-purple-400/30 space-y-3"
+                        className="fixed sm:absolute right-2 sm:right-0 left-2 sm:left-auto top-24 sm:top-auto sm:mt-2 w-auto sm:w-80 max-h-[calc(100vh-7rem)] overflow-y-auto glass-card-strong rounded-2xl p-4 shadow-2xl z-50 border border-purple-400/30 space-y-3"
                       >
                         <div className="flex items-start justify-between gap-2 pb-3 border-b border-white/10">
                           <div className="flex items-center gap-2.5 min-w-0">
@@ -507,7 +508,7 @@ export function Navbar() {
               <button
                 type="button"
                 onClick={() => setAuthModalOpen(true)}
-                className="px-4 py-1.5 rounded-full gradient-btn text-xs font-semibold text-white whitespace-nowrap shrink-0"
+                className="px-2.5 sm:px-4 py-1.5 rounded-full gradient-btn text-[11px] sm:text-xs font-semibold text-white whitespace-nowrap shrink-0"
               >
                 PSG Login
               </button>
@@ -516,7 +517,7 @@ export function Navbar() {
             <button
               type="button"
               onClick={() => setMobileOpen(!mobileOpen)}
-              className="xl:hidden p-2 rounded-lg bg-white/5 text-white"
+              className="xl:hidden p-1.5 sm:p-2 rounded-lg bg-white/5 text-white shrink-0"
               aria-label="Toggle menu"
             >
               {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
