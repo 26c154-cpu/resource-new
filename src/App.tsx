@@ -110,21 +110,9 @@ class AppErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: unknown) {
-    const rawMsg = error instanceof Error ? error.message : 'Unexpected display error.';
-    let displayMsg = rawMsg;
-    if (rawMsg.startsWith('{')) {
-      try {
-        const parsed = JSON.parse(rawMsg) as { error?: string; operationType?: string; path?: string | null };
-        if (parsed.error) {
-          displayMsg = `Database access error (${parsed.operationType || 'read'} on ${parsed.path || 'resource'}): ${parsed.error}`;
-        }
-      } catch {
-        displayMsg = rawMsg;
-      }
-    }
     return {
       hasError: true,
-      errorMsg: displayMsg,
+      errorMsg: error instanceof Error ? error.message : 'Unexpected display error.',
     };
   }
 

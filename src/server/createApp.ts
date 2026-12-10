@@ -5,12 +5,6 @@ import fs from 'fs';
 import path from 'path';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
-  getApps as getFirebaseAdminApps,
-  getApp as getFirebaseAdminApp,
-  initializeApp as initializeFirebaseAdminApp,
-} from 'firebase-admin/app';
-import { getAuth as getFirebaseAdminAuth } from 'firebase-admin/auth';
-import {
   ALL_CREATORS,
   CATEGORIES,
   COLLEGE_INFO,
@@ -1163,127 +1157,6 @@ function rotateSessionTokens(
   };
 }
 
-function getFirebaseAdminVerifier() {
-  try {
-    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (!fs.existsSync(cfgPath)) return null;
-    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { projectId?: string };
-    const projectId = String(cfg?.projectId || '').trim();
-    if (!projectId || projectId === 'remixed-project-id') return null;
-    const adminApp = getFirebaseAdminApps().length
-      ? getFirebaseAdminApp()
-      : initializeFirebaseAdminApp({ projectId });
-    return getFirebaseAdminAuth(adminApp);
-  } catch {
-    return null;
-  }
-}
-
-async function resolveFirebaseAuthSession(
-  req: AuthedRequest
-): Promise<{ user: StudentUser; session: StoredSession; isNewAccount?: boolean } | null> {
-  const token = extractToken(req);
-  if (!token || token.startsWith('v2.')) return null;
-  const verifier = getFirebaseAdminVerifier();
-  if (!verifier) return null;
-
-  try {
-    const decoded = await verifier.verifyIdToken(token);
-    const cleanEmail = String(decoded.email || '').trim().toLowerCase();
-    if (!cleanEmail || !decoded.email_verified || !isPsgCollegeEmail(cleanEmail)) {
-      return null;
-    }
-
-    const deviceLabel = extractDeviceLabel(req);
-    const ip = extractClientIp(req);
-    const now = Date.now();
-    const creator = getCreatorByEmail(cleanEmail);
-    let account = campusState.registeredAccounts.find((a) => a.email.toLowerCase() === cleanEmail);
-    let isNewAccount = false;
-
-    if (!account) {
-      isNewAccount = true;
-      const defaultName =
-        String(decoded.name || '').trim() || creator?.name || cleanEmail.split('@')[0] || 'PSG iTech Student';
-      account = {
-        id: decoded.uid || `stu-${now}-${crypto.randomBytes(2).toString('hex')}`,
-        name: defaultName.slice(0, 120),
-        email: cleanEmail,
-        regNo: (cleanEmail.split('@')[0] || 'PSGITECH').toUpperCase().slice(0, 40),
-        phone: '',
-        whatsapp: '',
-        department: 'CSE',
-        academicYear: '2nd Year',
-        semester: 'Sem 4',
-        role: isMainCreatorEmail(cleanEmail) ? 'admin' : 'student',
-        verified: true,
-        greenPoints: 120,
-        bio: '',
-        banned: false,
-        createdAt: nowStamp(),
-      };
-      campusState.registeredAccounts = [account, ...campusState.registeredAccounts];
-    }
-
-    if (account.banned && !isMainCreatorEmail(cleanEmail)) {
-      campusState.sessions = campusState.sessions.filter((s) => s.email.toLowerCase() !== cleanEmail);
-      return null;
-    }
-
-    const tokenHash = sha256Hex(token);
-    const sessionId = `fb-${decoded.uid}-${deviceLabel.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'web'}`;
-    let sess = campusState.sessions.find(
-      (s) => s.sessionId === sessionId || safeTimingEqualHex(s.tokenHash, tokenHash)
-    );
-    const expMs = typeof decoded.exp === 'number' ? decoded.exp * 1000 : now + 60 * 60 * 1000;
-
-    if (!sess) {
-      sess = {
-        sessionId,
-        tokenHash,
-        userId: account.id,
-        email: cleanEmail,
-        name: account.name,
-        department: account.department,
-        role: isMainCreatorEmail(cleanEmail) ? 'admin' : 'student',
-        loginAt: nowStamp(),
-        lastActiveAt: now,
-        lastHeartbeatAt: now,
-        expiresAt: Math.max(expMs, now + 5 * 60 * 1000),
-        refreshExpiresAt: now + REFRESH_TOKEN_TTL_MS,
-        deviceLabel,
-        ip,
-      };
-      campusState.sessions = [sess, ...campusState.sessions];
-    } else {
-      sess.tokenHash = tokenHash;
-      sess.lastActiveAt = now;
-      sess.lastHeartbeatAt = now;
-      sess.expiresAt = Math.max(expMs, now + 5 * 60 * 1000);
-      sess.refreshExpiresAt = now + REFRESH_TOKEN_TTL_MS;
-      if (ip) sess.ip = ip;
-    }
-
-    if (isNewAccount) {
-      upsertVisitLog(toSessionUser(account));
-      recordLoginEvent({
-        email: cleanEmail,
-        name: account.name,
-        department: account.department,
-        event: 'register',
-        deviceLabel,
-        ip,
-        detail: 'Signed in via Firebase Google Auth.',
-      });
-      await persistStateNow(account);
-    }
-
-    return { user: toSessionUser(account), session: sess, isNewAccount };
-  } catch {
-    return null;
-  }
-}
-
 function resolveAuthSession(req: AuthedRequest): { user: StudentUser; session: StoredSession; tokenToRefresh?: string } | null {
   const token = extractToken(req);
   if (!token) return null;
@@ -1534,30 +1407,23 @@ export function createCampusApp(options: CreateCampusAppOptions = {}) {
 
   const assetRootDir = process.cwd();
 
-  async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
-    try {
-      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !verifyMutationOrigin(req)) {
-        return res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
-      }
-      let resolved: { user: StudentUser; session: StoredSession } | null = resolveAuthSession(req);
-      if (!resolved) {
-        resolved = await resolveFirebaseAuthSession(req);
-      }
-      if (!resolved) {
-        return res.status(401).json({ ok: false, error: 'Authentication required. Please sign in with @psgitech.ac.in.' });
-      }
-      const prevActive = resolved.session.lastActiveAt;
-      const now = Date.now();
-      resolved.session.lastActiveAt = now;
-      if (now - prevActive >= 15000) {
-        persistState();
-      }
-      req.authUser = resolved.user;
-      req.authSession = resolved.session;
-      next();
-    } catch (err) {
-      next(err);
+  function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !verifyMutationOrigin(req)) {
+      return res.status(403).json({ ok: false, error: 'Cross-origin request rejected.' });
     }
+    const resolved = resolveAuthSession(req);
+    if (!resolved) {
+      return res.status(401).json({ ok: false, error: 'Authentication required. Please sign in with @psgitech.ac.in.' });
+    }
+    const prevActive = resolved.session.lastActiveAt;
+    const now = Date.now();
+    resolved.session.lastActiveAt = now;
+    if (now - prevActive >= 15000) {
+      persistState();
+    }
+    req.authUser = resolved.user;
+    req.authSession = resolved.session;
+    next();
   }
 
   function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
@@ -1599,21 +1465,6 @@ export function createCampusApp(options: CreateCampusAppOptions = {}) {
   app.get('/api/auth/session', async (req: AuthedRequest, res) => {
     try {
       const kvSynced = hasRemoteKv() ? await syncCampusStateFromKv(true) : true;
-      const firebaseResolved = await resolveFirebaseAuthSession(req);
-      if (firebaseResolved) {
-        checkOverdueHandoversAndRentals();
-        await persistStateNow();
-        return res.json({
-          ok: true,
-          authenticated: true,
-          user: firebaseResolved.user,
-          token: extractToken(req),
-          expiresInSec: 3600,
-          metrics: getPublicMetrics(firebaseResolved.user),
-          state: buildScopedStateForUser(firebaseResolved.user),
-        });
-      }
-
       const accessResolved = resolveAuthSession(req);
       const deviceLabel = extractDeviceLabel(req);
       const ip = extractClientIp(req);
@@ -1747,85 +1598,6 @@ export function createCampusApp(options: CreateCampusAppOptions = {}) {
       persistState();
     }
     res.json({ ok: true, metrics: getPublicMetrics(req.authUser) });
-  });
-
-  app.post('/api/auth/firebase-sync', requireAuth, async (req: AuthedRequest, res) => {
-    try {
-      const actor = req.authUser!;
-      const cleanEmail = actor.email.trim().toLowerCase();
-      const body = (req.body || {}) as Partial<{
-        name: string;
-        regNo: string;
-        department: StudentUser['department'];
-        academicYear: StudentUser['academicYear'];
-        semester: string;
-        phone: string;
-        whatsapp: string;
-        bio: string;
-        isInitialSignIn: boolean;
-      }>;
-
-      let updatedAcc: RegisteredAccount | undefined;
-      campusState.registeredAccounts = campusState.registeredAccounts.map((acc) => {
-        if (acc.email.toLowerCase() !== cleanEmail) return acc;
-        updatedAcc = {
-          ...acc,
-          ...(typeof body.name === 'string' && body.name.trim() ? { name: body.name.trim().slice(0, 120) } : {}),
-          ...(typeof body.regNo === 'string' && body.regNo.trim()
-            ? { regNo: body.regNo.trim().toUpperCase().slice(0, 40) }
-            : {}),
-          ...(body.department ? { department: body.department } : {}),
-          ...(body.academicYear ? { academicYear: body.academicYear } : {}),
-          ...(typeof body.semester === 'string' && body.semester.trim() ? { semester: body.semester.trim().slice(0, 20) } : {}),
-          ...(typeof body.phone === 'string' && body.phone.trim() ? { phone: body.phone.trim().slice(0, 32) } : {}),
-          ...(typeof body.whatsapp === 'string' && body.whatsapp.trim()
-            ? { whatsapp: body.whatsapp.trim().slice(0, 32) }
-            : {}),
-          ...(typeof body.bio === 'string' ? { bio: body.bio.trim().slice(0, 500) } : {}),
-        };
-        return updatedAcc;
-      });
-
-      const finalUser = updatedAcc ? toSessionUser(updatedAcc) : actor;
-      if (body.isInitialSignIn) {
-        upsertVisitLog(finalUser);
-        recordLoginEvent({
-          email: cleanEmail,
-          name: finalUser.name,
-          department: finalUser.department,
-          event: 'login',
-          deviceLabel: extractDeviceLabel(req),
-          ip: extractClientIp(req),
-          detail: 'Signed in via Firebase Google Sign-In.',
-        });
-        logSiteActivity({
-          action: 'login',
-          actorEmail: cleanEmail,
-          actorName: finalUser.name,
-          actorDept: finalUser.department,
-          target: extractDeviceLabel(req),
-          detail: 'Persistent Firebase session started.',
-          ip: extractClientIp(req),
-          deviceLabel: extractDeviceLabel(req),
-        });
-      }
-
-      if (req.authSession) {
-        const rotated = rotateSessionTokens(req.authSession, finalUser);
-        setAuthCookies(req, res, rotated.accessToken, rotated.refreshToken);
-      }
-
-      await persistStateNow(updatedAcc);
-      return res.json({
-        ok: true,
-        user: finalUser,
-        metrics: getPublicMetrics(finalUser),
-        state: buildScopedStateForUser(finalUser),
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to sync Firebase profile.';
-      return res.status(500).json({ ok: false, error: msg });
-    }
   });
 
   app.post('/api/auth/register', async (req, res) => {
