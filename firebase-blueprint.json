@@ -1,0 +1,240 @@
+{
+  "entities": {
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Private authenticated student or creator profile containing PSG iTech PII isolated to owner and Main Creator admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "regNo": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "whatsapp": { "type": "string", "maxLength": 32 },
+        "department": {
+          "type": "string",
+          "enum": ["CE", "ME", "CSE", "ECE", "EEE", "AI & DS", "RAI", "B.Design", "VLSI", "ICE"]
+        },
+        "academicYear": {
+          "type": "string",
+          "enum": ["1st Year", "2nd Year", "3rd Year", "4th Year"]
+        },
+        "semester": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "role": { "type": "string", "enum": ["student", "admin"] },
+        "verified": { "type": "boolean" },
+        "greenPoints": { "type": "number" },
+        "bio": { "type": "string", "maxLength": 500 },
+        "banned": { "type": "boolean" },
+        "banReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "regNo", "department", "academicYear", "semester", "role", "verified", "greenPoints", "createdAt", "updatedAt"]
+    },
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Non-PII campus profile for leaderboard and contributor attribution.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "department": {
+          "type": "string",
+          "enum": ["CE", "ME", "CSE", "ECE", "EEE", "AI & DS", "RAI", "B.Design", "VLSI", "ICE"]
+        },
+        "academicYear": {
+          "type": "string",
+          "enum": ["1st Year", "2nd Year", "3rd Year", "4th Year"]
+        },
+        "greenPoints": { "type": "number" },
+        "verified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "department", "academicYear", "greenPoints", "verified", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Main Creator admin privilege document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "ResourceListing": {
+      "title": "ResourceListing",
+      "description": "Campus resource listing stored without exposing private seller contact PII.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 2000 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "originalPrice": { "type": "number" },
+        "price": { "type": "number" },
+        "condition": { "type": "string", "enum": ["Like New", "Good", "Usable"] },
+        "department": {
+          "type": "string",
+          "enum": ["CE", "ME", "CSE", "ECE", "EEE", "AI & DS", "RAI", "B.Design", "VLSI", "ICE"]
+        },
+        "academicYear": {
+          "type": "string",
+          "enum": ["1st Year", "2nd Year", "3rd Year", "4th Year"]
+        },
+        "semester": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "quantity": { "type": "number" },
+        "action": { "type": "string", "enum": ["Sell", "Rent", "Donate", "Borrow", "Exchange"] },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Available", "Reserved", "Rented", "Sold", "Paused", "Completed"] },
+        "views": { "type": "number" },
+        "tags": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "description", "category", "originalPrice", "price", "condition", "department", "academicYear", "semester", "quantity", "action", "sellerId", "sellerName", "status", "views", "createdAt", "updatedAt"]
+    },
+    "ResourceRequestItem": {
+      "title": "ResourceRequestItem",
+      "description": "Need It? Board student requirement post.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requesterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 2, "maxLength": 1500 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "department": {
+          "type": "string",
+          "enum": ["CE", "ME", "CSE", "ECE", "EEE", "AI & DS", "RAI", "B.Design", "VLSI", "ICE"]
+        },
+        "academicYear": {
+          "type": "string",
+          "enum": ["1st Year", "2nd Year", "3rd Year", "4th Year"]
+        },
+        "budget": { "type": "number" },
+        "urgency": { "type": "string", "enum": ["Urgent", "Medium", "Normal"] },
+        "responses": { "type": "number" },
+        "status": { "type": "string", "enum": ["Open", "Fulfilled", "Closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requesterId", "requesterName", "title", "description", "category", "department", "academicYear", "budget", "urgency", "responses", "status", "createdAt", "updatedAt"]
+    },
+    "CommunityPostItem": {
+      "title": "CommunityPostItem",
+      "description": "Community feed post created by verified PSG iTech member.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "department": {
+          "type": "string",
+          "enum": ["CE", "ME", "CSE", "ECE", "EEE", "AI & DS", "RAI", "B.Design", "VLSI", "ICE"]
+        },
+        "channel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 3000 },
+        "likes": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "author", "department", "channel", "type", "title", "body", "likes", "createdAt", "updatedAt"]
+    },
+    "CommunityCommentItem": {
+      "title": "CommunityCommentItem",
+      "description": "Reply comment inside a community post subcollection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "authorId", "author", "text", "createdAt", "updatedAt"]
+    },
+    "CampusTransactionItem": {
+      "title": "CampusTransactionItem",
+      "description": "Transaction record strictly visible to buyer, seller, and Main Creator admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["Purchase", "Rent", "Donate", "Borrow", "Exchange"] },
+        "resourceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "resourceName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "buyerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "buyerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Pending Handover", "Rented", "Borrowed", "Completed", "Returned", "Cancelled"] },
+        "amount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "resourceId", "resourceName", "buyerId", "buyerName", "sellerId", "sellerName", "status", "amount", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Per-user campus notification strictly readable by recipient or admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "unread": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "text", "unread", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Private student and creator profiles isolated to owner and Main Creator."
+    },
+    "/users_public/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Non-PII public leaderboard and attribution records."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Main Creator admin allowlist documents."
+    },
+    "/resources/{resourceId}": {
+      "schema": { "$ref": "#/entities/ResourceListing" },
+      "description": "Campus resource catalog listings."
+    },
+    "/requests/{requestId}": {
+      "schema": { "$ref": "#/entities/ResourceRequestItem" },
+      "description": "Student Need It? resource requests."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPostItem" },
+      "description": "Campus community posts."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/CommunityCommentItem" },
+      "description": "Comments under a community post."
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/CampusTransactionItem" },
+      "description": "Campus resource handover and exchange records."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Private per-user notifications."
+    }
+  }
+}

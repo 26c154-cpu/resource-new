@@ -622,6 +622,7 @@ export function AuthFormCard({ onClose }: { onClose?: () => void }) {
   const {
     registerAccount,
     loginWithPassword,
+    loginWithGoogle,
     requestPasswordReset,
     resetPasswordWithCode,
     totalRegisteredUsers,
@@ -668,6 +669,20 @@ export function AuthFormCard({ onClose }: { onClose?: () => void }) {
   };
 
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  const handleGoogleSignIn = async () => {
+    if (googleLoading || submitting) return;
+    setErrorMsg('');
+    setNotRegisteredHint(false);
+    setAlreadyExistsHint(false);
+    setGoogleLoading(true);
+    const res = await loginWithGoogle();
+    setGoogleLoading(false);
+    if (!res.ok && res.error) {
+      setErrorMsg(res.error);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -788,9 +803,52 @@ export function AuthFormCard({ onClose }: { onClose?: () => void }) {
             : 'Forgot / Reset Password'}
         </h3>
         <p className="text-xs text-slate-400 mt-1">
-          Valid <strong className="text-purple-200">{COLLEGE_INFO.allowedEmailDomain}</strong> account &amp; password
-          required to enter the website.
+          Sign in once with your <strong className="text-purple-200">{COLLEGE_INFO.allowedEmailDomain}</strong> account
+          to stay logged in across visits until you click Sign Out.
         </p>
+      </div>
+
+      {/* Firebase Google Sign-In (Persistent Across Reloads & Restarts) */}
+      <button
+        type="button"
+        onClick={handleGoogleSignIn}
+        disabled={googleLoading || submitting}
+        className="w-full py-2.5 px-4 rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-bold text-xs flex items-center justify-center gap-2.5 shadow-lg transition disabled:opacity-60 cursor-pointer mb-4"
+      >
+        {googleLoading ? (
+          <>
+            <Loader2 className="w-4 h-4 animate-spin text-purple-600" />
+            Connecting PSG iTech Google Account...
+          </>
+        ) : (
+          <>
+            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.3 0 6.08-1.09 8.11-2.96l-3.88-3.05c-1.08.73-2.46 1.16-4.23 1.16-3.25 0-6.01-2.2-7-5.16H1.01v3.14C3.05 21.18 7.21 24 12 24Z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5 14c-.25-.73-.39-1.51-.39-2.32s.14-1.59.39-2.32V6.22H1.01A11.97 11.97 0 0 0 0 11.68c0 1.93.46 3.76 1.01 5.46L5 14Z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.75c1.8 0 3.41.62 4.68 1.84l3.51-3.51C18.08 1.19 15.3 0 12 0 7.21 0 3.05 2.82 1.01 6.92l3.99 3.14C5.99 6.95 8.75 4.75 12 4.75Z"
+              />
+            </svg>
+            Continue with PSG iTech Google ({COLLEGE_INFO.allowedEmailDomain})
+          </>
+        )}
+      </button>
+
+      <div className="flex items-center gap-3 mb-4">
+        <div className="h-px flex-1 bg-white/10" />
+        <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">or email &amp; password</span>
+        <div className="h-px flex-1 bg-white/10" />
       </div>
 
       {/* Mode Switcher */}

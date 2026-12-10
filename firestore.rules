@@ -1,0 +1,568 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isPsgUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower().matches('^[a-z0-9._%+\\-]+@psgitech\\.ac\\.in$');
+    }
+
+    function isMainCreatorToken() {
+      return isPsgUser()
+        && request.auth.token.email.lower() in ['26c142@psgitech.ac.in', '24c142@psgitech.ac.in'];
+    }
+
+    function isAdmin() {
+      return isMainCreatorToken()
+        || (isPsgUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidDept(dept) {
+      return dept in ['CE', 'ME', 'CSE', 'ECE', 'EEE', 'AI & DS', 'RAI', 'B.Design', 'VLSI', 'ICE'];
+    }
+
+    function isValidYear(yr) {
+      return yr in ['1st Year', '2nd Year', '3rd Year', '4th Year'];
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'email', 'regNo', 'department', 'academicYear',
+          'semester', 'role', 'verified', 'greenPoints', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'email', 'regNo', 'phone', 'whatsapp', 'department',
+          'academicYear', 'semester', 'role', 'verified', 'greenPoints', 'bio',
+          'banned', 'banReason', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.email.matches('^[a-zA-Z0-9._%+\\-]+@psgitech\\.ac\\.in$')
+        && data.regNo is string && data.regNo.size() >= 1 && data.regNo.size() <= 40
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 32))
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 32))
+        && isValidDept(data.department)
+        && isValidYear(data.academicYear)
+        && data.semester is string && data.semester.size() >= 1 && data.semester.size() <= 20
+        && data.role in ['student', 'admin']
+        && data.verified is bool
+        && data.greenPoints is number && data.greenPoints >= 0 && data.greenPoints <= 1000000
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
+        && (!('banned' in data) || data.banned is bool)
+        && (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPublic(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'department', 'academicYear', 'greenPoints', 'verified', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'department', 'academicYear', 'greenPoints', 'verified', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidDept(data.department)
+        && isValidYear(data.academicYear)
+        && data.greenPoints is number && data.greenPoints >= 0 && data.greenPoints <= 1000000
+        && data.verified is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.email.matches('^[a-zA-Z0-9._%+\\-]+@psgitech\\.ac\\.in$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResource(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'description', 'category', 'originalPrice', 'price',
+          'condition', 'department', 'academicYear', 'semester', 'quantity',
+          'action', 'sellerId', 'sellerName', 'status', 'views', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'description', 'category', 'originalPrice', 'price',
+          'condition', 'department', 'academicYear', 'semester', 'quantity',
+          'action', 'sellerId', 'sellerName', 'status', 'views', 'tags', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 160
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 2000
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 100
+        && data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 1000000
+        && data.price is number && data.price >= 0 && data.price <= 1000000
+        && data.condition in ['Like New', 'Good', 'Usable']
+        && isValidDept(data.department)
+        && isValidYear(data.academicYear)
+        && data.semester is string && data.semester.size() >= 1 && data.semester.size() <= 20
+        && data.quantity is number && data.quantity >= 0 && data.quantity <= 1000
+        && data.action in ['Sell', 'Rent', 'Donate', 'Borrow', 'Exchange']
+        && isValidId(data.sellerId)
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 120
+        && data.status in ['Available', 'Reserved', 'Rented', 'Sold', 'Paused', 'Completed']
+        && data.views is number && data.views >= 0 && data.views <= 10000000
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 10 && (data.tags.size() == 0 || data.tags[0] is string)))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRequest(data) {
+      return data.keys().hasAll([
+          'id', 'requesterId', 'requesterName', 'title', 'description', 'category',
+          'department', 'academicYear', 'budget', 'urgency', 'responses', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'requesterId', 'requesterName', 'title', 'description', 'category',
+          'department', 'academicYear', 'budget', 'urgency', 'responses', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.requesterId)
+        && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 120
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 1500
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 100
+        && isValidDept(data.department)
+        && isValidYear(data.academicYear)
+        && data.budget is number && data.budget >= 0 && data.budget <= 1000000
+        && data.urgency in ['Urgent', 'Medium', 'Normal']
+        && data.responses is number && data.responses >= 0 && data.responses <= 10000
+        && data.status in ['Open', 'Fulfilled', 'Closed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPost(data) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'author', 'department', 'channel', 'type',
+          'title', 'body', 'likes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorId', 'author', 'department', 'channel', 'type',
+          'title', 'body', 'likes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.authorId)
+        && data.author is string && data.author.size() >= 1 && data.author.size() <= 120
+        && isValidDept(data.department)
+        && data.channel is string && data.channel.size() >= 1 && data.channel.size() <= 80
+        && data.type is string && data.type.size() >= 1 && data.type.size() <= 60
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 180
+        && data.body is string && data.body.size() >= 2 && data.body.size() <= 3000
+        && data.likes is number && data.likes >= 0 && data.likes <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data, postId) {
+      return data.keys().hasAll(['id', 'postId', 'authorId', 'author', 'text', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'postId', 'authorId', 'author', 'text', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.postId == postId
+        && isValidId(data.authorId)
+        && data.author is string && data.author.size() >= 1 && data.author.size() <= 120
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'id', 'type', 'resourceId', 'resourceName', 'buyerId', 'buyerName',
+          'sellerId', 'sellerName', 'status', 'amount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'type', 'resourceId', 'resourceName', 'buyerId', 'buyerName',
+          'sellerId', 'sellerName', 'status', 'amount', 'note', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.type in ['Purchase', 'Rent', 'Donate', 'Borrow', 'Exchange']
+        && isValidId(data.resourceId)
+        && data.resourceName is string && data.resourceName.size() >= 1 && data.resourceName.size() <= 160
+        && isValidId(data.buyerId)
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 120
+        && isValidId(data.sellerId)
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 120
+        && data.status in ['Pending Handover', 'Rented', 'Borrowed', 'Completed', 'Returned', 'Cancelled']
+        && data.amount is number && data.amount >= 0 && data.amount <= 1000000
+        && (!('note' in data) || (data.note is string && data.note.size() <= 600))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'recipientUid', 'text', 'unread', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'recipientUid', 'text', 'unread', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.recipientUid)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
+        && data.unread is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Private User Profile (PII isolated to owner & Main Creator admin)
+    match /users/{userId} {
+      allow get: if isPsgUser() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isPsgUser() && (resource.data.uid == request.auth.uid || isAdmin());
+
+      allow create: if isPsgUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserPrivate(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().email.lower() == request.auth.token.email.lower()
+        && (incoming().role == 'student' || isMainCreatorToken())
+        && (!('banned' in incoming()) || incoming().banned == false)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isPsgUser()
+        && isValidId(userId)
+        && isValidUserPrivate(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            request.auth.uid == userId
+            && incoming().role == existing().role
+            && (!('banned' in incoming()) && !('banned' in existing()) || incoming().banned == existing().banned)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'regNo', 'phone', 'whatsapp', 'department', 'academicYear',
+              'semester', 'bio', 'greenPoints', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 2. Public User Profile (No PII - Leaderboard & Display)
+    match /users_public/{userId} {
+      allow get: if isPsgUser() && isValidId(userId);
+      allow list: if isPsgUser() && resource.data.verified == true;
+
+      allow create: if isPsgUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserPublic(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+      allow update: if isPsgUser()
+        && isValidId(userId)
+        && isValidUserPublic(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            request.auth.uid == userId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'department', 'academicYear', 'greenPoints', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 3. Admins Allowlist
+    match /admins/{userId} {
+      allow get: if isPsgUser() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
+      allow create: if isMainCreatorToken()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if false;
+      allow delete: if isMainCreatorToken() && isValidId(userId);
+    }
+
+    // 4. Campus Resource Listings (No PII stored here)
+    match /resources/{resourceId} {
+      allow get: if isPsgUser() && isValidId(resourceId);
+      allow list: if isPsgUser()
+        && resource.data.status in ['Available', 'Reserved', 'Rented', 'Sold', 'Paused', 'Completed'];
+
+      allow create: if isPsgUser()
+        && isValidId(resourceId)
+        && isValidResource(incoming())
+        && incoming().id == resourceId
+        && incoming().sellerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isPsgUser()
+        && isValidId(resourceId)
+        && isValidResource(incoming())
+        && incoming().id == existing().id
+        && incoming().sellerId == existing().sellerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            !(existing().status in ['Sold', 'Completed'])
+            && existing().sellerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'description', 'category', 'originalPrice', 'price',
+              'condition', 'department', 'academicYear', 'semester', 'quantity',
+              'action', 'status', 'tags', 'updatedAt'
+            ])
+          )
+          || (
+            existing().status == 'Available'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['views', 'updatedAt'])
+            && incoming().views == existing().views + 1
+          )
+        );
+
+      allow delete: if isPsgUser()
+        && isValidId(resourceId)
+        && (existing().sellerId == request.auth.uid || isAdmin());
+    }
+
+    // 5. Need It? Requests Board
+    match /requests/{requestId} {
+      allow get: if isPsgUser() && isValidId(requestId);
+      allow list: if isPsgUser() && resource.data.status in ['Open', 'Fulfilled', 'Closed'];
+
+      allow create: if isPsgUser()
+        && isValidId(requestId)
+        && isValidRequest(incoming())
+        && incoming().id == requestId
+        && incoming().requesterId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isPsgUser()
+        && isValidId(requestId)
+        && isValidRequest(incoming())
+        && incoming().id == existing().id
+        && incoming().requesterId == existing().requesterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().status != 'Closed'
+            && existing().requesterId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'category', 'budget', 'urgency', 'status', 'updatedAt'
+            ])
+          )
+          || (
+            existing().status == 'Open'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['responses', 'updatedAt'])
+            && incoming().responses == existing().responses + 1
+          )
+        );
+
+      allow delete: if isPsgUser()
+        && isValidId(requestId)
+        && (existing().requesterId == request.auth.uid || isAdmin());
+    }
+
+    // 6. Community Posts + Comments Subcollection
+    match /posts/{postId} {
+      allow get: if isPsgUser() && isValidId(postId);
+      allow list: if isPsgUser() && resource.data.authorId is string;
+
+      allow create: if isPsgUser()
+        && isValidId(postId)
+        && isValidPost(incoming())
+        && incoming().id == postId
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isPsgUser()
+        && isValidId(postId)
+        && isValidPost(incoming())
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().authorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'channel', 'updatedAt'])
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['likes', 'updatedAt'])
+            && incoming().likes == existing().likes + 1
+          )
+        );
+
+      allow delete: if isPsgUser()
+        && isValidId(postId)
+        && (existing().authorId == request.auth.uid || isAdmin());
+
+      match /comments/{commentId} {
+        allow get: if isPsgUser()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && exists(/databases/$(database)/documents/posts/$(postId));
+
+        allow list: if isPsgUser()
+          && resource.data.postId == postId
+          && exists(/databases/$(database)/documents/posts/$(postId));
+
+        allow create: if isPsgUser()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && isValidComment(incoming(), postId)
+          && incoming().id == commentId
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isPsgUser()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && isValidComment(incoming(), postId)
+          && incoming().id == existing().id
+          && incoming().postId == existing().postId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              existing().authorId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isPsgUser()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && (existing().authorId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // 7. Transactions (Strictly isolated to buyer, seller, or Main Creator admin)
+    match /transactions/{transactionId} {
+      allow get: if isPsgUser()
+        && isValidId(transactionId)
+        && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid || isAdmin());
+
+      allow list: if isPsgUser()
+        && (resource.data.buyerId == request.auth.uid || resource.data.sellerId == request.auth.uid || isAdmin());
+
+      allow create: if isPsgUser()
+        && isValidId(transactionId)
+        && isValidTransaction(incoming())
+        && incoming().id == transactionId
+        && incoming().buyerId == request.auth.uid
+        && incoming().status == 'Pending Handover'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/resources/$(incoming().resourceId));
+
+      allow update: if isPsgUser()
+        && isValidId(transactionId)
+        && isValidTransaction(incoming())
+        && incoming().id == existing().id
+        && incoming().buyerId == existing().buyerId
+        && incoming().sellerId == existing().sellerId
+        && incoming().resourceId == existing().resourceId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            !(existing().status in ['Completed', 'Returned', 'Cancelled'])
+            && (existing().buyerId == request.auth.uid || existing().sellerId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(transactionId);
+    }
+
+    // 8. Notifications (Strictly isolated to recipient or Main Creator admin)
+    match /notifications/{notificationId} {
+      allow get: if isPsgUser()
+        && isValidId(notificationId)
+        && (existing().recipientUid == request.auth.uid || isAdmin());
+
+      allow list: if isPsgUser()
+        && (resource.data.recipientUid == request.auth.uid || isAdmin());
+
+      allow create: if isPsgUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && (incoming().recipientUid == request.auth.uid || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isPsgUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().recipientUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['unread', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isPsgUser()
+        && isValidId(notificationId)
+        && (existing().recipientUid == request.auth.uid || isAdmin());
+    }
+  }
+}

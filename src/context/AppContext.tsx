@@ -8,6 +8,22 @@ import {
   COLLEGE_INFO,
   MAIN_CREATOR,
 } from '../data/mockData';
+import {
+  auth,
+  authPersistenceReady,
+  googleProvider,
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged,
+  ensureFirestoreUserProfile,
+  updateFirestoreUserProfile,
+  syncResourceListingToFirestore,
+  deleteResourceFromFirestore,
+  syncRequestToFirestore,
+  syncPostToFirestore,
+  incrementPostLikesInFirestore,
+  type FirebaseUser,
+} from '../firebase';
 import type {
   StudentUser,
   ResourceItem,
@@ -290,6 +306,7 @@ interface AppContextValue {
   storageStatus: 'connected' | 'not connected' | null;
   registerAccount: (form: RegisterInput) => Promise<{ ok: boolean; error?: string; alreadyExists?: boolean }>;
   loginWithPassword: (email: string, password: string) => Promise<{ ok: boolean; error?: string; notRegistered?: boolean }>;
+  loginWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
   requestPasswordReset: (email: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
   resetPasswordWithCode: (email: string, code: string, newPassword: string) => Promise<{ ok: boolean; error?: string }>;
   logoutUser: () => Promise<void>;
@@ -318,10 +335,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
   const prefs = useMemo(() => loadUiPrefs(), []);
 
-  // Short-lived access token kept in React memory only; persistent HttpOnly refresh cookie restores sessions across reloads
+  // Firebase Auth ID token or short-lived access token kept in memory; Firebase persistence & HttpOnly cookie restore sessions across reloads
   const authTokenRef = useRef<string | null>(null);
   const accessTokenExpiresAtRef = useRef<number>(0);
   const refreshInFlightRef = useRef<Promise<'ok' | 'unauthorized' | 'transient_error'> | null>(null);
+  const firebaseUserRef = useRef<FirebaseUser | null>(null);
+  const explicitSignOutRef = useRef<boolean>(false);
 
   const [user, setUser] = useState<StudentUser | null>(null);
   const [sessionChecked, setSessionChecked] = useState(false);
@@ -395,8 +414,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
-    if (authTokenRef.current && !headers.has('Authorization')) {
-      headers.set('Authorization', `Bearer ${authTokenRef.current}`);
+    if (!headers.has('Authorization')) {
+      const fbUser = auth.currentUser || firebaseUserRef.current;
+      if (fbUser) {
+        try {
+          const fbToken = await fbUser.getIdToken();
+          if (fbToken) {
+            authTokenRef.current = fbToken;
+            headers.set('Authorization', `Bearer ${fbToken}`);
+          }
+        } catch {
+          if (authTokenRef.current) {
+            headers.set('Authorization', `Bearer ${authTokenRef.current}`);
+          }
+        }
+      } else if (authTokenRef.current) {
+        headers.set('Authorization', `Bearer ${authTokenRef.current}`);
+      }
     }
     return fetch(input, {
       ...init,
@@ -410,6 +444,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const wasSignedIn = Boolean(authTokenRef.current || accessTokenExpiresAtRef.current > 0);
       authTokenRef.current = null;
       accessTokenExpiresAtRef.current = 0;
+      firebaseUserRef.current = null;
       clearLegacyWebStorageTokens();
       setUser(null);
       setTransactions([]);
@@ -425,6 +460,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshAccessToken = useCallback(async (): Promise<'ok' | 'unauthorized' | 'transient_error'> => {
+    const fbUser = auth.currentUser || firebaseUserRef.current;
+    if (fbUser) {
+      try {
+        const freshToken = await fbUser.getIdToken(true);
+        if (freshToken) {
+          authTokenRef.current = freshToken;
+          return 'ok';
+        }
+      } catch {
+        return 'transient_error';
+      }
+    }
+
     if (refreshInFlightRef.current) {
       return refreshInFlightRef.current;
     }
@@ -485,12 +533,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const retryHeaders = new Headers(init.headers || {});
           retryHeaders.delete('Authorization');
           const retryRes = await rawApiFetch(input, { ...init, headers: retryHeaders });
-          if (retryRes.status === 401) {
+          // Never force logout when Firebase Auth user is signed in
+          if (retryRes.status === 401 && !auth.currentUser && !firebaseUserRef.current) {
             clearAuthLocal(true);
           }
           return retryRes;
         }
-        if (refreshOutcome === 'unauthorized') {
+        if (refreshOutcome === 'unauthorized' && !auth.currentUser && !firebaseUserRef.current) {
           clearAuthLocal(true);
         }
       }
@@ -579,22 +628,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [apiFetch, applyServerState]);
 
-  // Restore persisted session via HttpOnly cookies on every page load / new tab / browser restart
+  // Restore persisted Firebase Auth + HttpOnly cookie session on every page load / new tab / browser restart
   useEffect(() => {
     let active = true;
+    let unsubscribeAuth: (() => void) | undefined;
     clearLegacyWebStorageTokens();
 
-    const initSession = async () => {
-      try {
-        const healthPromise = fetch('/api/health')
-          .then((res) => readJsonSafe<{ ok?: boolean; storage?: 'connected' | 'not connected' }>(res))
-          .then((hData) => {
-            if (active && (hData?.storage === 'connected' || hData?.storage === 'not connected')) {
-              setStorageStatus(hData.storage);
-            }
-          })
-          .catch(() => {});
+    const fetchHealth = () =>
+      fetch('/api/health')
+        .then((res) => readJsonSafe<{ ok?: boolean; storage?: 'connected' | 'not connected' }>(res))
+        .then((hData) => {
+          if (active && (hData?.storage === 'connected' || hData?.storage === 'not connected')) {
+            setStorageStatus(hData.storage);
+          }
+        })
+        .catch(() => {});
 
+    const initCookieSessionFallback = async () => {
+      try {
         const { res: sessRes, data } = await fetchJsonWithRetry<{
           ok?: boolean;
           metrics?: PublicMetrics;
@@ -604,7 +655,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           expiresInSec?: number;
           state?: ScopedServerState;
         }>('/api/auth/session', {}, 2);
-        await healthPromise;
         if (!active) return;
 
         if (data?.metrics) setPublicMetrics(data.metrics);
@@ -613,10 +663,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             authTokenRef.current = data.token;
           }
           accessTokenExpiresAtRef.current =
-            Date.now() + (typeof data.expiresInSec === 'number' && data.expiresInSec > 0 ? data.expiresInSec * 1000 : 15 * 60 * 1000);
+            Date.now() +
+            (typeof data.expiresInSec === 'number' && data.expiresInSec > 0 ? data.expiresInSec * 1000 : 15 * 60 * 1000);
           setUser(data.user);
           if (data.state) applyServerState(data.state);
-        } else if (sessRes?.ok && data?.ok && !data.authenticated) {
+        } else if (sessRes?.ok && data?.ok && !data.authenticated && !auth.currentUser && !firebaseUserRef.current) {
           clearAuthLocal(false);
         }
       } catch {
@@ -626,11 +677,117 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    initSession();
+    const bootAuth = async () => {
+      void fetchHealth();
+      await authPersistenceReady;
+      if (!active) return;
+
+      unsubscribeAuth = onAuthStateChanged(auth, async (fbUser) => {
+        if (!active) return;
+
+        if (fbUser) {
+          explicitSignOutRef.current = false;
+          const fbEmail = (fbUser.email || '').trim().toLowerCase();
+          if (!isPsgCollegeEmail(fbEmail)) {
+            await signOut(auth).catch(() => {});
+            clearAuthLocal(false);
+            showToast(
+              `Access restricted: only ${COLLEGE_INFO.name} (${COLLEGE_INFO.allowedEmailDomain}) Google accounts are allowed.`,
+              'error'
+            );
+            if (active) setSessionChecked(true);
+            return;
+          }
+
+          firebaseUserRef.current = fbUser;
+          try {
+            const idToken = await fbUser.getIdToken();
+            authTokenRef.current = idToken;
+          } catch {
+            // Keep proceeding with profile load
+          }
+
+          let profileUser: StudentUser | null = null;
+          try {
+            profileUser = await ensureFirestoreUserProfile(fbUser);
+            if (!active) return;
+            setUser((prev) => prev || profileUser);
+          } catch (err) {
+            console.warn('[Firebase Profile] Fallback while syncing Firestore profile:', err);
+            const fallbackEmail = fbEmail;
+            profileUser = {
+              id: fbUser.uid,
+              name: fbUser.displayName || fallbackEmail.split('@')[0] || 'PSG iTech Student',
+              email: fallbackEmail,
+              regNo: (fallbackEmail.split('@')[0] || 'PSGITECH').toUpperCase(),
+              phone: '',
+              whatsapp: '',
+              department: 'CSE',
+              academicYear: '2nd Year',
+              semester: 'Sem 4',
+              role: isMainCreatorEmail(fallbackEmail) ? 'admin' : 'student',
+              verified: true,
+              greenPoints: 120,
+              bio: '',
+            };
+            if (!active) return;
+            setUser((prev) => prev || profileUser);
+          }
+
+          try {
+            const syncRes = await fetchJsonWithRetry<{
+              ok?: boolean;
+              user?: StudentUser;
+              metrics?: PublicMetrics;
+              state?: ScopedServerState;
+            }>(
+              '/api/auth/firebase-sync',
+              {
+                method: 'POST',
+                body: JSON.stringify({
+                  name: profileUser?.name,
+                  regNo: profileUser?.regNo,
+                  department: profileUser?.department,
+                  academicYear: profileUser?.academicYear,
+                  semester: profileUser?.semester,
+                  phone: profileUser?.phone,
+                  whatsapp: profileUser?.whatsapp,
+                  bio: profileUser?.bio,
+                }),
+              },
+              2
+            );
+            if (!active) return;
+            if (syncRes.data?.metrics) setPublicMetrics(syncRes.data.metrics);
+            if (syncRes.data?.state) applyServerState(syncRes.data.state);
+            if (syncRes.data?.ok && syncRes.data.user) {
+              setUser(syncRes.data.user);
+            }
+          } catch {
+            // Even if backend sync fails transiently, keep user logged in via Firebase
+          } finally {
+            if (active) setSessionChecked(true);
+          }
+          return;
+        }
+
+        // No Firebase Auth user currently active
+        firebaseUserRef.current = null;
+        if (explicitSignOutRef.current) {
+          clearAuthLocal(false);
+          if (active) setSessionChecked(true);
+          return;
+        }
+        await initCookieSessionFallback();
+      });
+    };
+
+    void bootAuth();
     return () => {
       active = false;
+      unsubscribeAuth?.();
     };
-  }, [fetchJsonWithRetry, applyServerState, clearAuthLocal]);
+  }, [fetchJsonWithRetry, applyServerState, clearAuthLocal, showToast]);
 
   // Exact live metrics, catalog sync, and proactive silent access-token refresh before expiry
   useEffect(() => {
@@ -660,6 +817,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     const maybeSilentRefresh = async () => {
+      if (auth.currentUser || firebaseUserRef.current) {
+        return;
+      }
       if (
         accessTokenExpiresAtRef.current > 0 &&
         Date.now() >= accessTokenExpiresAtRef.current - 2 * 60 * 1000
@@ -859,8 +1019,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
       if (data.state) applyServerState(data.state);
+      const savedItem = data.state?.resources?.find(
+        (r) => (form.id ? r.id === form.id : r.name === form.name && r.sellerName === user.name)
+      );
+      if (savedItem && auth.currentUser) {
+        void syncResourceListingToFirestore(savedItem, !form.id);
+      }
       if (sellerPhone !== user.phone || sellerWhatsapp !== user.whatsapp) {
         setUser((u) => (u ? { ...u, phone: sellerPhone, whatsapp: sellerWhatsapp } : u));
+        if (auth.currentUser) {
+          void updateFirestoreUserProfile(auth.currentUser.uid, {
+            phone: sellerPhone,
+            whatsapp: sellerWhatsapp,
+          }).catch(() => {});
+        }
       }
       if (!form.id) {
         const pts = form.action === 'Donate' ? 100 : 50;
@@ -907,6 +1079,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (data.state) applyServerState(data.state);
+      if (auth.currentUser) {
+        void deleteResourceFromFirestore(id);
+      }
       showToast('Listing removed.');
     } catch {
       showToast('Failed to remove listing.', 'error');
@@ -1391,7 +1566,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         showToast(data?.error || 'Could not post request.', 'error');
         return;
       }
-      if (data.state) applyServerState(data.state);
+      if (data.state) {
+        applyServerState(data.state);
+        const createdReq = data.state.requests?.[0];
+        if (createdReq && auth.currentUser) {
+          void syncRequestToFirestore(createdReq);
+        }
+      }
       showToast('Requirement posted on Need It? Board.');
     } catch {
       showToast('Could not post request.', 'error');
@@ -1422,6 +1603,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const data = await readJsonSafe<{ state?: ScopedServerState }>(res);
       if (res.ok && data?.state) {
         applyServerState(data.state);
+        const createdPost = data.state.posts?.[0];
+        if (createdPost && auth.currentUser) {
+          void syncPostToFirestore(createdPost);
+        }
         showToast('Published to PSG iTech Community.');
       }
     } catch {
@@ -1434,7 +1619,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await apiFetch(`/api/posts/${encodeURIComponent(postId)}/like`, { method: 'POST' });
       const data = await readJsonSafe<{ state?: ScopedServerState }>(res);
-      if (res.ok && data?.state) applyServerState(data.state);
+      if (res.ok && data?.state) {
+        applyServerState(data.state);
+        if (auth.currentUser) {
+          void incrementPostLikesInFirestore(postId);
+        }
+      }
     } catch {
       // Ignore
     }
@@ -1745,6 +1935,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (data.updatedUser && isSelf) {
         setUser(data.updatedUser);
       }
+      if (isSelf && auth.currentUser) {
+        void updateFirestoreUserProfile(auth.currentUser.uid, {
+          name: updates.name,
+          regNo: updates.regNo,
+          department: updates.department,
+          academicYear: updates.academicYear,
+          semester: updates.semester,
+          phone: updates.phone,
+          whatsapp: updates.whatsapp,
+          bio: updates.bio,
+        }).catch(() => {});
+      }
       if (data.state) applyServerState(data.state);
       showToast(`Account details updated for ${cleanEmail}.`);
       return true;
@@ -1792,6 +1994,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (form.password.length < 6) {
       return { ok: false, error: 'Password must be at least 6 characters long.' };
     }
+    explicitSignOutRef.current = false;
 
     const { res, data, networkError } = await fetchJsonWithRetry<{
       ok?: boolean;
@@ -1845,6 +2048,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       };
     }
     const cleanEmail = email.trim().toLowerCase();
+    explicitSignOutRef.current = false;
 
     const { res, data, networkError } = await fetchJsonWithRetry<{
       ok?: boolean;
@@ -1936,7 +2140,92 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return { ok: true };
   };
 
+  const loginWithGoogle = async (): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      explicitSignOutRef.current = false;
+      await authPersistenceReady;
+      const credential = await signInWithPopup(auth, googleProvider);
+      const fbUser = credential.user;
+      const cleanEmail = (fbUser.email || '').trim().toLowerCase();
+
+      if (!isPsgCollegeEmail(cleanEmail)) {
+        await signOut(auth).catch(() => {});
+        return {
+          ok: false,
+          error: `Access restricted: please sign in with your official ${COLLEGE_INFO.name} (${COLLEGE_INFO.allowedEmailDomain}) Google account.`,
+        };
+      }
+
+      firebaseUserRef.current = fbUser;
+      const idToken = await fbUser.getIdToken();
+      authTokenRef.current = idToken;
+
+      const firestoreUser = await ensureFirestoreUserProfile(fbUser);
+      setUser(firestoreUser);
+      setAuthModalOpen(false);
+
+      try {
+        const { data } = await fetchJsonWithRetry<{
+          ok?: boolean;
+          user?: StudentUser;
+          metrics?: PublicMetrics;
+          state?: ScopedServerState;
+        }>(
+          '/api/auth/firebase-sync',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              name: firestoreUser.name,
+              regNo: firestoreUser.regNo,
+              department: firestoreUser.department,
+              academicYear: firestoreUser.academicYear,
+              semester: firestoreUser.semester,
+              phone: firestoreUser.phone,
+              whatsapp: firestoreUser.whatsapp,
+              bio: firestoreUser.bio,
+              isInitialSignIn: true,
+            }),
+          },
+          2
+        );
+        if (data?.metrics) setPublicMetrics(data.metrics);
+        if (data?.state) applyServerState(data.state);
+        if (data?.ok && data.user) {
+          setUser(data.user);
+        }
+      } catch {
+        // Non-blocking: Firebase profile is already saved and signed in
+      }
+
+      const mainCreator = isMainCreatorEmail(cleanEmail);
+      showToast(
+        mainCreator
+          ? `Welcome Main Creator ${firestoreUser.name}! Signed in with Firebase.`
+          : `Signed in with PSG iTech Google (${cleanEmail}). You will stay logged in until you click Sign Out.`
+      );
+      return { ok: true };
+    } catch (err) {
+      const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return { ok: false, error: 'Google sign-in popup was closed before completing.' };
+      }
+      if (code === 'auth/popup-blocked') {
+        return { ok: false, error: 'Popup blocked by browser. Please allow popups for this site and try again.' };
+      }
+      const message = err instanceof Error ? err.message : 'Unable to sign in with Google.';
+      return { ok: false, error: message };
+    }
+  };
+
   const logoutUser = async () => {
+    explicitSignOutRef.current = true;
+    try {
+      if (auth.currentUser) {
+        await signOut(auth);
+      }
+    } catch {
+      // Continue cleanup
+    }
     try {
       const res = await rawApiFetch('/api/auth/logout', { method: 'POST' });
       const data = await readJsonSafe<{ metrics?: PublicMetrics }>(res);
@@ -1944,8 +2233,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore network error
     }
-    clearAuthLocal();
-    showToast('Signed out. Log in with a @psgitech.ac.in email to continue.');
+    clearAuthLocal(false);
+    showToast('Signed out. Log in with a @psgitech.ac.in account to continue.');
   };
 
   return (
@@ -2032,6 +2321,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         storageStatus,
         registerAccount,
         loginWithPassword,
+        loginWithGoogle,
         requestPasswordReset,
         resetPasswordWithCode,
         logoutUser,
